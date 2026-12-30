@@ -22,6 +22,7 @@ Arguments: position (1 = rightmost monitor that answers DDC/CI, used only for th
 - `monitor.txt`: the shared monitor's hardware ID, picked once by position. Delete it to pick again.
 - `ours.txt`: this PC's input.
 - `layout.txt`: the usual display positions, present only while the monitor is parked.
+- `primary.txt`: which screen stays primary while parked, per set of screens. The current primary is kept; if the shared monitor was primary, the last one used for that set wins (change it while parked and it sticks), else the largest.
 - `monitor-switch.log`: every press and change (rotates at 1 MB to `.old`).
 
 ## Roadmap

@@ -88,6 +88,7 @@ public static class MonitorSwitch
     static readonly string OursFile = Path.Combine(Dir, "ours.txt");       // this PC's input
     static readonly string MonitorFile = Path.Combine(Dir, "monitor.txt"); // hardware ID of the shared monitor, chosen once
     static readonly string LayoutFile = Path.Combine(Dir, "layout.txt"); // usual display positions, kept while the monitor is parked
+    static readonly string PrimaryFile = Path.Combine(Dir, "primary.txt"); // per set of screens: the primary while parked
 
     static int position = 1; static uint fixedInput, ours;
     static string targetDev;                 // GDI name of the shared monitor, e.g. \\.\DISPLAY2
@@ -253,19 +254,57 @@ public static class MonitorSwitch
         return ds;
     }
 
-    // h = the shared monitor, t = the largest other screen (where windows go), off = workspace origin (primary work area).
+    // h = the shared monitor, off = workspace origin (primary work area), t = where windows and the primary go while
+    // parked: the current primary if it isn't the monitor, else the screen remembered for this set of screens, else the largest.
     static bool Layout(out Disp h, out Disp t, out POINT off, out List<Disp> ds)
     {
         ds = Displays(); h = new Disp(); t = new Disp(); off = new POINT();
-        bool hasH = false, hasT = false; long best = -1;
+        bool hasH = false, hasT = false, primIsH = false; long best = -1;
         foreach (var d in ds)
         {
-            if (d.mon.L == 0 && d.mon.T == 0) { off.X = d.work.L; off.Y = d.work.T; }
-            if (d.dev == targetDev) { h = d; hasH = true; continue; }
-            long area = (long)(d.work.R - d.work.L) * (d.work.B - d.work.T);
-            if (area > best) { best = area; t = d; hasT = true; }
+            bool prim = d.mon.L == 0 && d.mon.T == 0;
+            if (prim) { off.X = d.work.L; off.Y = d.work.T; }
+            if (d.dev == targetDev) { h = d; hasH = true; primIsH = prim; continue; }
+            long area = (long)(d.mon.R - d.mon.L) * (d.mon.B - d.mon.T);
+            if (prim) best = long.MaxValue; // the current primary wins
+            else if (area <= best) continue;
+            else best = area;
+            t = d; hasT = true;
+        }
+        if (hasH && primIsH)
+        {
+            string pref = RememberedPrimary();
+            foreach (var d in ds) if (d.dev == pref && d.dev != targetDev) t = d;
         }
         return hasH && hasT;
+    }
+
+    // Which screen was primary while parked, per set of screens (sorted hardware IDs), in PrimaryFile.
+    static string ScreensKey(Dictionary<string, string> ids)
+    {
+        var k = new List<string>(ids.Keys); k.Sort(StringComparer.Ordinal);
+        return string.Join("|", k.ToArray());
+    }
+
+    static string RememberedPrimary()
+    {
+        if (!File.Exists(PrimaryFile)) return null;
+        var ids = MonitorIds(); string key = ScreensKey(ids) + "\t", dev;
+        foreach (var line in File.ReadAllLines(PrimaryFile))
+            if (line.StartsWith(key, StringComparison.Ordinal) && ids.TryGetValue(line.Substring(key.Length), out dev)) return dev;
+        return null;
+    }
+
+    static void RememberPrimary(string dev)
+    {
+        var ids = MonitorIds(); string id = null;
+        foreach (var kv in ids) if (kv.Value == dev) id = kv.Key;
+        if (id == null) return;
+        string key = ScreensKey(ids) + "\t";
+        var lines = new List<string>();
+        if (File.Exists(PrimaryFile)) foreach (var l in File.ReadAllLines(PrimaryFile)) if (!l.StartsWith(key, StringComparison.Ordinal)) lines.Add(l);
+        lines.Add(key + id);
+        Directory.CreateDirectory(Dir); File.WriteAllLines(PrimaryFile, lines.ToArray());
     }
 
     static void Hide()
@@ -291,6 +330,7 @@ public static class MonitorSwitch
                 n++;
             }
             if (n > 0) Log("moved " + n + " window(s) back");
+            if (File.Exists(LayoutFile)) RememberPrimary(t.dev); // keeps a primary the user picked while parked
         }
         moved.Clear();
         if (File.Exists(LayoutFile))
